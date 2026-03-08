@@ -1,0 +1,5 @@
+subscription_id          = "00000000-0000-0000-0000-000000000000"
+project_name             = "enterprise-ai"
+dr_location              = "Brazil South"
+primary_hub_vnet_id      = "/subscriptions/0000/resourceGroups/rg-prod/providers/Microsoft.Network/virtualNetworks/vnet-hub"
+log_analytics_workspace_id = "/subscriptions/0000/resourceGroups/rg-prod/providers/Microsoft.OperationalInsights/workspaces/law-enterpriseai"

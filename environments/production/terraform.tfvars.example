@@ -1,0 +1,13 @@
+subscription_id    = "00000000-0000-0000-0000-000000000000"
+tenant_id          = "00000000-0000-0000-0000-000000000000"
+project_name       = "enterprise-ai"
+primary_location   = "East US"
+dr_location        = "Brazil South"
+sql_admin_login    = "sqladminuser"
+sql_admin_password = "ChangeMe-StrongPassword-123!"
+
+tags = {
+  owner       = "platform-team"
+  cost_center = "ai-platform"
+  environment = "production"
+}
