@@ -1,5 +1,4 @@
-name: Terraform CD (Reusable)
-
+name: Terraform CD (Reusable - Azure)
 on:
   workflow_call:
     inputs:
@@ -18,18 +17,19 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  id-token: write # Required for OIDC
 
 env:
   TF_VERSION: "1.6.0"
-  AWS_REGION: "us-east-1"
-  AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+  AZURE_LOCATION: "eastus"
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
 jobs:
   terraform:
     name: Terraform ${{ inputs.action }} (${{ inputs.target_env }})
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,20 +40,20 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
-      - name: Configure AWS credentials (OIDC)
-        if: ${{ env.AWS_ROLE_ARN != '' }}
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Azure Login (OIDC)
+        if: ${{ env.AZURE_CLIENT_ID != '' }}
+        uses: azure/login@v2
         with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+          enable-oidc: true
 
-      - name: Configure AWS credentials (static keys)
-        if: ${{ env.AWS_ROLE_ARN == '' }}
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Azure Login (Static Credentials)
+        if: ${{ env.AZURE_CLIENT_ID == '' }}
+        uses: azure/login@v2
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ env.AWS_REGION }}
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Terraform Init (backend)
         shell: bash
@@ -61,9 +61,10 @@ jobs:
           set -euo pipefail
           terraform init \
             -input=false \
-            -backend-config="bucket=${{ secrets.TF_BACKEND_BUCKET }}" \
+            -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
+            -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="region=${{ env.AWS_REGION }}" \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -upgrade
 
       - name: Select workspace
@@ -95,7 +96,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          echo "## Terraform CD Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Terraform CD Summary (Azure)" >> "$GITHUB_STEP_SUMMARY"
           echo "- action: ${{ inputs.action }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- env: ${{ inputs.target_env }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- workspace: ${{ inputs.workspace }}" >> "$GITHUB_STEP_SUMMARY"
