@@ -14,12 +14,3 @@ variable "project_name" {
   type        = string
   default     = "enterprise-ai"
 }
-
-variable "tags" {
-  description = "Common resource tags"
-  type        = map(string)
-  default = {
-    managed_by = "terraform"
-    workload   = "enterprise-ai-platform"
-  }
-}
