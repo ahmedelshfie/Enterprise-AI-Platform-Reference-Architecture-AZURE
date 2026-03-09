@@ -3,11 +3,6 @@ variable "subscription_id" {
   type        = string
 }
 
-variable "tenant_id" {
-  description = "Azure tenant ID"
-  type        = string
-}
-
 variable "environment" {
   description = "Deployment environment"
   type        = string
@@ -18,18 +13,6 @@ variable "project_name" {
   description = "Name of the project"
   type        = string
   default     = "enterprise-ai"
-}
-
-variable "primary_location" {
-  description = "Primary Azure region"
-  type        = string
-  default     = "East US"
-}
-
-variable "dr_location" {
-  description = "DR Azure region"
-  type        = string
-  default     = "Brazil South"
 }
 
 variable "tags" {
