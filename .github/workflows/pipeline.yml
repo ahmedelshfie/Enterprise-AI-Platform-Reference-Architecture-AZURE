@@ -1,4 +1,5 @@
 name: Terraform CI/CD Pipeline (Azure)
+
 on:
   push:
     branches: [main, develop]
@@ -25,16 +26,24 @@ permissions:
   contents: read
   pull-requests: write
   security-events: write
-  id-token: write # Required for OIDC
+  id-token: write
   issues: write
 
 env:
   TF_VERSION: "1.6.0"
   AZURE_LOCATION: "eastus"
   TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+
   AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
   AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: true
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
 jobs:
   validate-secrets:
@@ -46,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=()
-          # If no OIDC client ID, require static credentials
+
           if [ -z "${AZURE_CLIENT_ID:-}" ]; then
             [ -z "${{ secrets.AZURE_CREDENTIALS }}" ] && missing+=("AZURE_CREDENTIALS")
           fi
@@ -72,6 +81,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Install jq (safety)
         shell: bash
         run: |
@@ -110,7 +120,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -124,10 +133,14 @@ jobs:
           set -euo pipefail
           terraform init \
             -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Terraform Validate
@@ -159,6 +172,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Render terraform-docs
         uses: terraform-docs/gh-actions@v1.3.0
         with:
@@ -193,6 +207,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Install Trivy
         shell: bash
         run: |
@@ -248,6 +263,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -269,6 +285,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Create TF plugin cache dir
         shell: bash
         run: mkdir -p "${TF_PLUGIN_CACHE_DIR}"
@@ -309,14 +326,13 @@ jobs:
     needs: [code-validation, docs-check, dep-scan, secret-scan, examples-test]
     if: ${{ needs.code-validation.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
       TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Create TF plugin cache dir
         shell: bash
         run: mkdir -p "${TF_PLUGIN_CACHE_DIR}"
@@ -343,7 +359,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -357,10 +372,14 @@ jobs:
           set -euo pipefail
           terraform init \
             -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Terraform Plan (ensure tfplan.bin exists)
@@ -386,6 +405,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Download plan artifact
         uses: actions/download-artifact@v4
         with:
@@ -435,14 +455,13 @@ jobs:
     needs: no-destroy-gate
     if: ${{ needs.no-destroy-gate.result == 'success' }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
       TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -456,7 +475,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -470,10 +488,14 @@ jobs:
           set -euo pipefail
           terraform init \
             -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Refresh-only plan (detailed exit code)
@@ -503,7 +525,6 @@ jobs:
             echo "⚠️ Drift detected in refresh-only plan (exit code 2)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "✅ No drift detected in refresh-only plan." >> "$GITHUB_STEP_SUMMARY"
-          fi
 
   policy-check:
     name: Policy check (OPA/Conftest)
@@ -513,6 +534,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -526,7 +548,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -548,18 +569,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Terraform Plan (for policy)
         shell: bash
         env:
-          TF_IN_AUTOMATION: "true"
-          TF_INPUT: "false"
           TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
           TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
           TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
@@ -596,6 +620,7 @@ jobs:
       - name: Checkout
         if: ${{ env.INFRACOST_API_KEY != '' }}
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         if: ${{ env.INFRACOST_API_KEY != '' }}
         uses: hashicorp/setup-terraform@v3
@@ -612,7 +637,9 @@ jobs:
       - name: Terraform Init
         if: ${{ env.INFRACOST_API_KEY != '' }}
         shell: bash
-        run: terraform init -input=false -upgrade
+        run: |
+          set -euo pipefail
+          terraform init -input=false -upgrade
 
       - name: Generate Infracost report
         if: ${{ env.INFRACOST_API_KEY != '' }}
@@ -642,6 +669,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Run TFsec (SARIF)
         id: tfsec
         uses: aquasecurity/tfsec-action@v1.0.3
@@ -683,13 +711,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Run Terrascan
         uses: tenable/terrascan-action@v1.4.1
         with:
           iac_type: terraform
           iac_version: v14
           iac_dir: .
-          policy_type: azure # Changed from aws to azure
+          policy_type: azure
           only_warn: true
           sarif_upload: true
           verbose: true
@@ -699,14 +728,13 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
       TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -720,7 +748,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -732,11 +759,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Drift check (plan detailed exit code)
@@ -761,9 +793,6 @@ jobs:
           name: drift-plan
           path: drift-plan.txt
 
-  # ==========================================================
-  # MANUAL APPROVALS (GitHub Free) — Issues-based gate
-  # ==========================================================
   approve-dev-apply:
     name: "✅ Manual approval: DEV APPLY"
     runs-on: ubuntu-latest
@@ -802,14 +831,13 @@ jobs:
     needs: approve-dev-apply
     if: ${{ needs.approve-dev-apply.result == 'success' }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
       TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -823,7 +851,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -835,11 +862,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Select workspace (dev)
@@ -870,12 +902,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: plan-dev
     if: ${{ needs.plan-dev.result == 'success' }}
-    env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Download DEV plan
         uses: actions/download-artifact@v4
         with:
@@ -895,7 +925,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -907,11 +936,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Select workspace (dev)
@@ -948,14 +982,13 @@ jobs:
     needs: approve-prod-apply
     if: ${{ needs.approve-prod-apply.result == 'success' }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
       TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
       TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -969,7 +1002,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -981,11 +1013,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Select workspace (prod)
@@ -1016,12 +1053,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: plan-prod
     if: ${{ needs.plan-prod.result == 'success' }}
-    env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Download PROD plan
         uses: actions/download-artifact@v4
         with:
@@ -1041,7 +1076,6 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
 
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
@@ -1053,11 +1087,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
 
       - name: Select workspace (prod)
@@ -1096,11 +1135,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
+
       - name: Azure Login (OIDC)
         if: ${{ env.AZURE_CLIENT_ID != '' }}
         uses: azure/login@v2
@@ -1108,25 +1149,33 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
+
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
+
       - name: Terraform Init
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
+
       - name: Select workspace (dev)
         shell: bash
         run: terraform workspace select dev || terraform workspace new dev
+
       - name: Terraform Destroy (dev)
         shell: bash
         run: terraform destroy -auto-approve
@@ -1159,11 +1208,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
+
       - name: Azure Login (OIDC)
         if: ${{ env.AZURE_CLIENT_ID != '' }}
         uses: azure/login@v2
@@ -1171,25 +1222,33 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-          enable-oidc: true
+
       - name: Azure Login (Static Credentials)
         if: ${{ env.AZURE_CLIENT_ID == '' }}
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
+
       - name: Terraform Init
         shell: bash
         run: |
           set -euo pipefail
-          terraform init -input=false \
+          terraform init \
+            -input=false \
+            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ secrets.TF_BACKEND_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ secrets.TF_BACKEND_CONTAINER }}" \
             -backend-config="key=${{ secrets.TF_BACKEND_KEY }}" \
-            -backend-config="resource_group_name=${{ secrets.TF_BACKEND_RESOURCE_GROUP }}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="client_id=${{ secrets.AZURE_CLIENT_ID }}" \
+            -backend-config="tenant_id=${{ secrets.AZURE_TENANT_ID }}" \
+            -backend-config="subscription_id=${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
             -upgrade
+
       - name: Select workspace (prod)
         shell: bash
         run: terraform workspace select prod || terraform workspace new prod
+
       - name: Terraform Destroy (prod)
         shell: bash
         run: terraform destroy -auto-approve
@@ -1213,6 +1272,16 @@ jobs:
       - security-check
       - cis-benchmark
       - drift-detect
+      - approve-dev-apply
+      - plan-dev
+      - apply-dev
+      - approve-prod-apply
+      - plan-prod
+      - apply-prod
+      - approve-dev-destroy
+      - destroy-dev
+      - approve-prod-destroy
+      - destroy-prod
     steps:
       - name: Download Infracost report artifact
         if: ${{ needs.cost-estimation.result == 'success' }}
@@ -1220,6 +1289,7 @@ jobs:
         with:
           name: infracost-report
           path: /tmp/infracost
+
       - name: Install jq
         if: always()
         shell: bash
@@ -1294,18 +1364,17 @@ jobs:
             echo " "
             echo "─────────────────────────────────────────────────────────────"
             echo " "
-            
+
             if [ -f "/tmp/infracost/infracost.json" ]; then
               echo "### 💰 Cost Estimation (Infracost)"
               echo " "
-              
               total_monthly=$(jq -r '.totalMonthlyCost // "N/A"' /tmp/infracost/infracost.json 2>/dev/null || echo "N/A")
               total_hourly=$(jq -r '.totalHourlyCost // "N/A"' /tmp/infracost/infracost.json 2>/dev/null || echo "N/A")
-              
+
               echo "**Total Monthly Cost:** \$${total_monthly}"
               echo "**Total Hourly Cost:** \$${total_hourly}"
               echo " "
-              
+
               if jq -e '.projects[].breakdown[].resources[]' /tmp/infracost/infracost.json >/dev/null 2>&1; then
                 echo "**Resource Breakdown:**"
                 echo " "
@@ -1322,9 +1391,8 @@ jobs:
               echo "- Verify \`cost-estimation\` job ran successfully"
               echo " "
             fi
-            
+
             echo "─────────────────────────────────────────────────────────────"
             echo " "
             echo "*Generated by Terraform CI/CD Pipeline (Azure)*"
-            
           } >> "$GITHUB_STEP_SUMMARY"
