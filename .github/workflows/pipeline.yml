@@ -1272,16 +1272,6 @@ jobs:
       - security-check
       - cis-benchmark
       - drift-detect
-      - approve-dev-apply
-      - plan-dev
-      - apply-dev
-      - approve-prod-apply
-      - plan-prod
-      - apply-prod
-      - approve-dev-destroy
-      - destroy-dev
-      - approve-prod-destroy
-      - destroy-prod
     steps:
       - name: Download Infracost report artifact
         if: ${{ needs.cost-estimation.result == 'success' }}
