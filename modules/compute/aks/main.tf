@@ -9,9 +9,9 @@ resource "azurerm_kubernetes_cluster" "this" {
   tags                = var.tags
 
   default_node_pool {
-    name       = "system"
-    node_count = var.node_count
-    vm_size    = var.vm_size
+    name           = "system"
+    node_count     = var.node_count
+    vm_size        = var.vm_size
     vnet_subnet_id = var.subnet_id
   }
 

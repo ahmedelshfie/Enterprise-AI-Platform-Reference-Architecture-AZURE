@@ -22,10 +22,10 @@ resource "azurerm_subnet" "subnets" {
 }
 
 resource "azurerm_virtual_network_peering" "spoke_to_hub" {
-  name                      = "${var.vnet_name}-to-hub"
-  resource_group_name       = azurerm_resource_group.this.name
-  virtual_network_name      = azurerm_virtual_network.this.name
-  remote_virtual_network_id = var.hub_vnet_id
+  name                         = "${var.vnet_name}-to-hub"
+  resource_group_name          = azurerm_resource_group.this.name
+  virtual_network_name         = azurerm_virtual_network.this.name
+  remote_virtual_network_id    = var.hub_vnet_id
   allow_virtual_network_access = true
   allow_forwarded_traffic      = true
 }

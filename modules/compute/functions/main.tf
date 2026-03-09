@@ -19,14 +19,14 @@ resource "azurerm_service_plan" "this" {
 }
 
 resource "azurerm_linux_function_app" "this" {
-  name                       = var.name
-  location                   = var.location
-  resource_group_name        = var.resource_group_name
-  service_plan_id            = azurerm_service_plan.this.id
-  storage_account_name       = azurerm_storage_account.this.name
+  name                          = var.name
+  location                      = var.location
+  resource_group_name           = var.resource_group_name
+  service_plan_id               = azurerm_service_plan.this.id
+  storage_account_name          = azurerm_storage_account.this.name
   storage_uses_managed_identity = false
-  https_only                 = true
-  tags                       = var.tags
+  https_only                    = true
+  tags                          = var.tags
 
   identity {
     type = "SystemAssigned"

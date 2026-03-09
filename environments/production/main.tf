@@ -38,10 +38,10 @@ module "spoke" {
   address_space       = ["10.1.0.0/16"]
   hub_vnet_id         = module.hub.vnet_id
   subnets = {
-    aks         = { address_prefixes = ["10.1.1.0/24"] }
-    appsvc      = { address_prefixes = ["10.1.2.0/24"] }
-    functions   = { address_prefixes = ["10.1.3.0/24"] }
-    data        = { address_prefixes = ["10.1.4.0/24"] }
+    aks       = { address_prefixes = ["10.1.1.0/24"] }
+    appsvc    = { address_prefixes = ["10.1.2.0/24"] }
+    functions = { address_prefixes = ["10.1.3.0/24"] }
+    data      = { address_prefixes = ["10.1.4.0/24"] }
   }
   tags = local.tags
 }
@@ -79,7 +79,7 @@ module "identity_governance" {
 
 module "observability" {
   source              = "../../modules/observability"
-  workspace_name      = "law-${replace(local.name_prefix, "-", "")}" 
+  workspace_name      = "law-${replace(local.name_prefix, "-", "")}"
   app_insights_name   = "appi-${replace(local.name_prefix, "-", "")}"
   location            = var.primary_location
   resource_group_name = module.spoke.resource_group_name
