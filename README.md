@@ -231,24 +231,6 @@ terraform-azure-enterprise/
 
 ------------------------------------------------------------------------
 
-------------------------------------------------------------------------
-
-# Terraform Modules
-
-The platform is implemented with reusable Terraform modules.
-
-Repository structure:
-
-    modules
-    │
-    ├ networking
-    ├ compute
-    ├ database
-    ├ security
-    ├ monitoring
-    ├ cicd
-    └ dr-region
-
 Module responsibilities:
 
   Module       Purpose
