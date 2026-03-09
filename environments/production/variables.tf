@@ -12,3 +12,7 @@ variable "tags" {
     owner       = "cloud-team"
   }
 }
+variable "project_name" {
+  type    = string
+  default = "enterprise-ai"
+}
