@@ -386,8 +386,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform plan -no-color -out=tfplan.bin | tee tfplan.txt
-          test -s tfplan.bin
+          terraform plan -input=false -out=tfplan_policy.bin -var="subscription_id=${ARM_SUBSCRIPTION_ID}"
+          test -s tfplan_policy.bin
 
       - name: Upload plan artifact
         uses: actions/upload-artifact@v4
