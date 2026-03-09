@@ -17,7 +17,7 @@ variable "environment" {
 variable "project_name" {
   description = "Project name prefix"
   type        = string
-  default     = "ent-ai"
+  default     = "enterprise-ai"
 }
 
 variable "primary_location" {
