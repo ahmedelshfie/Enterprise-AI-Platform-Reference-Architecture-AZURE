@@ -203,6 +203,36 @@ Actual cost depends on:
 
 ------------------------------------------------------------------------
 
+# Project Structure
+
+``` text
+terraform-azure-enterprise/
+│
+├── providers.tf
+├── variables.tf
+├── locals.tf
+├── backend.tf
+├── outputs.tf
+│
+├── modules/
+│   ├── networking/
+│   ├── identity-governance/
+│   ├── compute/
+│   ├── ai-ml/
+│   ├── data/
+│   ├── security/
+│   ├── observability/
+│   └── dr-region/
+│
+├── environments/
+│   ├── production/
+│   └── dr/
+```
+
+------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+
 # Terraform Modules
 
 The platform is implemented with reusable Terraform modules.
