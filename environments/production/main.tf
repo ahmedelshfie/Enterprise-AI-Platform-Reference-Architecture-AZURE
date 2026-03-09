@@ -10,9 +10,11 @@ provider "azurerm" {
 provider "azuread" {}
 
 locals {
-  name_prefix = lower(replace("${var.project_name}-prod", " ", "-"))
-  tags = merge(var.tags, {
-    environment = "production"
+  name_prefix = lower(replace("${var.project_name}-${var.environment}", " ", "-"))
+
+  common_tags = merge(var.tags, {
+    environment = var.environment
+    project     = var.project_name
   })
 }
 
@@ -27,7 +29,7 @@ module "hub" {
     AzureBastionSubnet  = { address_prefixes = ["10.0.2.0/24"] }
     private-endpoints   = { address_prefixes = ["10.0.3.0/24"] }
   }
-  tags = local.tags
+  tags = local.common_tags
 }
 
 module "spoke" {
@@ -43,7 +45,7 @@ module "spoke" {
     functions = { address_prefixes = ["10.1.3.0/24"] }
     data      = { address_prefixes = ["10.1.4.0/24"] }
   }
-  tags = local.tags
+  tags = local.common_tags
 }
 
 module "private_dns" {
@@ -57,7 +59,7 @@ module "private_dns" {
     "privatelink.blob.core.windows.net",
     "privatelink.database.windows.net"
   ]
-  tags = local.tags
+  tags = local.common_tags
 }
 
 module "firewall" {
@@ -66,7 +68,7 @@ module "firewall" {
   location                 = var.primary_location
   resource_group_name      = module.hub.resource_group_name
   azure_firewall_subnet_id = module.hub.subnet_ids["AzureFirewallSubnet"]
-  tags                     = local.tags
+  tags                     = local.common_tags
 }
 
 module "identity_governance" {
@@ -74,7 +76,7 @@ module "identity_governance" {
   resource_group_name = "rg-${local.name_prefix}-governance"
   location            = var.primary_location
   enable_delete_lock  = true
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "observability" {
@@ -83,7 +85,7 @@ module "observability" {
   app_insights_name   = "appi-${replace(local.name_prefix, "-", "")}"
   location            = var.primary_location
   resource_group_name = module.spoke.resource_group_name
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "keyvault" {
@@ -93,7 +95,7 @@ module "keyvault" {
   resource_group_name           = module.spoke.resource_group_name
   tenant_id                     = var.tenant_id
   public_network_access_enabled = false
-  tags                          = local.tags
+  tags                          = local.common_tags
 }
 
 module "acr" {
@@ -101,7 +103,7 @@ module "acr" {
   name                = substr("acr${replace(local.name_prefix, "-", "")}", 0, 50)
   resource_group_name = module.spoke.resource_group_name
   location            = var.primary_location
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "app_service" {
@@ -112,7 +114,7 @@ module "app_service" {
   app_settings = {
     KEY_VAULT_URI = module.keyvault.vault_uri
   }
-  tags = local.tags
+  tags = local.common_tags
 }
 
 module "functions" {
@@ -124,7 +126,7 @@ module "functions" {
   app_settings = {
     KEY_VAULT_URI = module.keyvault.vault_uri
   }
-  tags = local.tags
+  tags = local.common_tags
 }
 
 module "aks" {
@@ -135,7 +137,7 @@ module "aks" {
   dns_prefix                 = "aks-${replace(local.name_prefix, "-", "")}"
   subnet_id                  = module.spoke.subnet_ids["aks"]
   log_analytics_workspace_id = module.observability.log_analytics_workspace_id
-  tags                       = local.tags
+  tags                       = local.common_tags
 }
 
 module "storage" {
@@ -144,7 +146,7 @@ module "storage" {
   resource_group_name = module.spoke.resource_group_name
   location            = var.primary_location
   replication_type    = "GRS"
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "redis" {
@@ -152,7 +154,7 @@ module "redis" {
   name                = substr("redis-${local.name_prefix}", 0, 63)
   resource_group_name = module.spoke.resource_group_name
   location            = var.primary_location
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "cosmosdb" {
@@ -160,7 +162,7 @@ module "cosmosdb" {
   name                = substr("cosmos-${replace(local.name_prefix, "-", "")}", 0, 44)
   resource_group_name = module.spoke.resource_group_name
   location            = var.primary_location
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "sql" {
@@ -171,7 +173,7 @@ module "sql" {
   database_name       = "appdb"
   admin_login         = var.sql_admin_login
   admin_password      = var.sql_admin_password
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "ai_ml" {
@@ -183,7 +185,7 @@ module "ai_ml" {
   ml_workspace_name          = "mlw-${local.name_prefix}"
   application_insights_id    = module.observability.application_insights_id
   key_vault_id               = module.keyvault.id
-  tags                       = local.tags
+  tags                       = local.common_tags
 }
 
 module "waf" {
@@ -191,7 +193,7 @@ module "waf" {
   profile_name        = "afd-${local.name_prefix}"
   waf_policy_name     = "waf-${local.name_prefix}"
   resource_group_name = module.spoke.resource_group_name
-  tags                = local.tags
+  tags                = local.common_tags
 }
 
 module "defender" {
@@ -202,5 +204,5 @@ module "dr_region" {
   source              = "../../modules/dr-region"
   resource_group_name = "rg-${local.name_prefix}-dr"
   location            = var.dr_location
-  tags                = local.tags
+  tags                = local.common_tags
 }
