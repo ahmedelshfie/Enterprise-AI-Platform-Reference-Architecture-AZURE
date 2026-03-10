@@ -802,7 +802,7 @@ jobs:
           soft_fail: true
           format: sarif
           additional_args: --out tfsec-results.sarif
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+         GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload TFsec results (SARIF)
         if: ${{ always() && hashFiles('tfsec-results.sarif') != '' }}
