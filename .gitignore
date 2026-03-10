@@ -15,12 +15,14 @@ terraform.tfstate.d/
 # Terraform Directory & Files
 # -----------------------------------------------------------------------------
 .terraform/
-.terraform.lock.hcl
+.terraform.d/
+**/.terraform/*
+**/.terraform.d/*
 *.tfplan
-*.tfplan.json
-plan.out
-crash.log
-crash.*.log
+*.tfplan.*
+*.bin
+*.sarif
+drift-plan.txt
 
 # -----------------------------------------------------------------------------
 # Terraform Variables (May contain secrets)
