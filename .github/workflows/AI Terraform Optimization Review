@@ -1,0 +1,424 @@
+name: 🤖 AI Terraform Optimization Review
+
+# ✅ Triggers: Automatic + Manual
+on:
+  push:
+    branches: [main]  # Run when main is updated
+  schedule:
+    - cron: "0 4 * * 1"  # Every Monday at 4 AM UTC
+  workflow_dispatch:  # Manual trigger
+    inputs:
+      scope:
+        description: "Analysis scope"
+        required: false
+        default: "all"
+        type: choice
+        options: [all, security, cost, compliance, quality]
+      dry_run:
+        description: "Only report, don't create PR"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  security-events: write
+  actions: read
+
+env:
+  TF_VERSION: "1.6.0"
+  AWS_REGION: "us-east-1"
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+  AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+  INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+
+jobs:
+  ai-optimization-analysis:
+    name: 🔍 Analyze main branch for optimizations
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      has_recommendations: ${{ steps.summary.outputs.has_recommendations }}
+      pr_branch: ${{ steps.branch-name.outputs.branch }}
+
+    steps:
+      # ==========================================================
+      # 1. SETUP
+      # ==========================================================
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GIT_TOKEN }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Create plugin cache directory
+        run: mkdir -p "${{ env.TF_PLUGIN_CACHE_DIR }}"
+
+      - name: Cache Terraform plugins
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl') }}
+          restore-keys: |
+            tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+            tf-plugins-${{ runner.os }}-
+
+      - name: Install analysis tools
+        run: |
+          set -euo pipefail
+          
+          # TFLint
+          curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+          
+          # tfsec
+          curl -s https://raw.githubusercontent.com/aquasecurity/tfsec/master/scripts/install_linux.sh | bash
+          
+          # Checkov
+          pip install checkov
+          
+          # Infracost (if API key provided)
+          if [ -n "${{ env.INFRACOST_API_KEY }}" ]; then
+            curl -fsSL https://raw.githubusercontent.com/infracost/infracost/master/scripts/install.sh | sh
+          fi
+          
+          # jq for JSON parsing
+          sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Configure AWS credentials (for cost/security analysis)
+        if: ${{ env.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # ==========================================================
+      # 2. RUN ANALYSIS TOOLS
+      # ==========================================================
+      - name: Create output directories
+        run: mkdir -p ai-review/{security,cost,compliance,quality,fixes}
+
+      # --- Security: tfsec ---
+      - name: Run tfsec security scan
+        if: ${{ inputs.scope == 'all' || inputs.scope == 'security' || inputs.scope == '' }}
+        run: |
+          set -euo pipefail
+          tfsec . --format json --out ai-review/security/tfsec-results.json || true
+          
+          # Extract HIGH/CRITICAL findings
+          jq -r '
+            .results[]? | 
+            select(.severity == "HIGH" or .severity == "CRITICAL") |
+            "- [\( .rule_id )] \( .description ) in \( .filename ):\( .start_line )\n  → Fix: \( .resolution )"
+          ' ai-review/security/tfsec-results.json > ai-review/security/critical-findings.md 2>/dev/null || true
+
+      # --- Compliance: Checkov ---
+      - name: Run Checkov compliance scan
+        if: ${{ inputs.scope == 'all' || inputs.scope == 'compliance' || inputs.scope == '' }}
+        run: |
+          set -euo pipefail
+          checkov -d . --framework terraform --output json --output-file-path ai-review/compliance/checkov-results.json || true
+          
+          # Extract compliance-related findings
+          jq -r '
+            .results[]? | 
+            select(.check_class == "compliance") |
+            "- [\( .check_id )] \( .resource ): \( .guideline )\n  → Status: \( .status )"
+          ' ai-review/compliance/checkov-results.json > ai-review/compliance/framework-findings.md 2>/dev/null || true
+
+      # --- Cost: Infracost ---
+      - name: Run Infracost cost analysis
+        if: ${{ (inputs.scope == 'all' || inputs.scope == 'cost' || inputs.scope == '') && env.INFRACOST_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          
+          infracost breakdown --path=. --format=json --out-file=ai-review/cost/baseline.json || true
+          
+          # Identify expensive resources (> $10/month)
+          jq -r '
+            .projects[]?.breakdown.resources[]? |
+            select(.monthlyCost != null and (.monthlyCost | tonumber) > 10) |
+            "- `\(.name)`: $\(.monthlyCost)/month\n  → Consider: rightsizing, reserved pricing, or spot"
+          ' ai-review/cost/baseline.json > ai-review/cost/expensive-resources.md 2>/dev/null || true
+          
+          # Generate optimization suggestions
+          cat > ai-review/cost/optimization-suggestions.md << 'EOF'
+          ## 💰 Cost Optimization Suggestions
+          
+          ### Instance Rightsizing
+          - Review `db.t3.medium` → consider `db.t3.small` for non-prod
+          - Use `cache.t3.micro` instead of `cache.t3.medium` for dev Redis
+          
+          ### Reserved Instances / Savings Plans
+          - RDS: 1-year No Upfront saves ~40%
+          - EC2/ECS: Compute Savings Plan for steady workloads
+          
+          ### Storage Optimization
+          - S3: Enable Intelligent-Tiering for infrequent access
+          - Add lifecycle rules to move old logs to Glacier
+          
+          ### Serverless Opportunities
+          - Replace always-on ECS tasks with Lambda for event-driven workloads
+          - Use Fargate Spot for non-critical batch jobs
+          EOF
+
+      # --- Quality: TFLint ---
+      - name: Run TFLint quality checks
+        if: ${{ inputs.scope == 'all' || inputs.scope == 'quality' || inputs.scope == '' }}
+        run: |
+          set -euo pipefail
+          tflint --init
+          tflint -f json > ai-review/quality/tflint-results.json || true
+          
+          # Extract fixable issues
+          jq -r '
+            .issues[]? | 
+            select(.fixable == true) |
+            "- [\( .rule )] \( .message ) in \( .filename ):\( .line )\n  → Auto-fix available"
+          ' ai-review/quality/tflint-results.json > ai-review/quality/fixable-issues.md 2>/dev/null || true
+
+      # ==========================================================
+      # 3. APPLY SAFE AUTO-FIXES
+      # ==========================================================
+      - name: Apply safe auto-fixes
+        run: |
+          set -euo pipefail
+          
+          # Auto-format Terraform files
+          terraform fmt -recursive
+          
+          # Auto-fix TFLint fixable rules
+          tflint --fix || true
+          
+          # Track what was changed
+          git diff --name-only > ai-review/fixes/auto-fixed-files.txt 2>/dev/null || echo "No auto-fixes applied" > ai-review/fixes/auto-fixed-files.txt
+
+      - name: Generate manual fix suggestions
+        run: |
+          set -euo pipefail
+          
+          cat > ai-review/fixes/manual-suggestions.md << 'EOF'
+          ## 🔧 Manual Fixes Required
+          
+          ### Security Improvements
+          - [ ] Add `storage_encrypted = true` to all RDS resources
+          - [ ] Add `sse_algorithm = "aws:kms"` to S3 bucket encryption
+          - [ ] Restrict security group ingress from `0.0.0.0/0` to specific CIDRs
+          - [ ] Enable CloudTrail log file validation
+          
+          ### Compliance Improvements
+          - [ ] Add `deletion_protection = true` to production RDS
+          - [ ] Set CloudWatch log retention >= 90 days
+          - [ ] Enable MFA delete on critical S3 buckets
+          
+          ### Cost Improvements
+          - [ ] Add `lifecycle_rule` to S3 buckets for archival
+          - [ ] Consider Reserved Instances for steady-state RDS/ECS
+          - [ ] Enable S3 Intelligent-Tiering for variable-access patterns
+          
+          ### Quality Improvements
+          - [ ] Add `description` to all variable declarations
+          - [ ] Use `nullable = false` where appropriate
+          - [ ] Add `precondition` blocks for input validation
+          EOF
+
+      # ==========================================================
+      # 4. GENERATE PR CONTENT
+      # ==========================================================
+      - name: Generate optimization report
+        id: report
+        run: |
+          set -euo pipefail
+          
+          # Count findings
+          security_count=$(jq -r '.results | length' ai-review/security/tfsec-results.json 2>/dev/null || echo 0)
+          cost_items=$(jq -r '.projects[].breakdown.resources | length' ai-review/cost/baseline.json 2>/dev/null || echo 0)
+          quality_issues=$(jq -r '.issues | length' ai-review/quality/tflint-results.json 2>/dev/null || echo 0)
+          
+          # Determine if we have actionable recommendations
+          has_recs="false"
+          [ -s ai-review/security/critical-findings.md ] && has_recs="true"
+          [ -s ai-review/cost/expensive-resources.md ] && has_recs="true"
+          [ -s ai-review/quality/fixable-issues.md ] && has_recs="true"
+          [ -s ai-review/fixes/auto-fixed-files.txt ] && grep -q "." ai-review/fixes/auto-fixed-files.txt && has_recs="true"
+          
+          echo "has_recommendations=$has_recs" >> "$GITHUB_OUTPUT"
+          
+          cat > ai-review/OPTIMIZATION_REPORT.md << EOF
+          # 🤖 AI Terraform Optimization Review
+          
+          **Generated**: $(date -u +%Y-%m-%dT%H:%M:%SZ)  
+          **Branch**: main  
+          **Scope**: ${{ inputs.scope || 'all' }}  
+          **Trigger**: ${{ github.event_name }}
+          
+          ---
+          
+          ## 📊 Summary
+          
+          | Category | Findings | Actionable |
+          |----------|----------|------------|
+          | 🔐 Security | $security_count | $(grep -c "^\-" ai-review/security/critical-findings.md 2>/dev/null || echo 0) |
+          | 💰 Cost | $cost_items resources | $(grep -c "^\-" ai-review/cost/expensive-resources.md 2>/dev/null || echo 0) |
+          | ✅ Compliance | $(jq -r '.results | length' ai-review/compliance/checkov-results.json 2>/dev/null || echo 0) | $(grep -c "^\-" ai-review/compliance/framework-findings.md 2>/dev/null || echo 0) |
+          | 🎯 Quality | $quality_issues | $(grep -c "^\-" ai-review/quality/fixable-issues.md 2>/dev/null || echo 0) |
+          
+          ---
+          
+          ## ✅ Auto-Applied Fixes
+          
+          $(if [ -s ai-review/fixes/auto-fixed-files.txt ] && grep -q "." ai-review/fixes/auto-fixed-files.txt; then
+            echo "The following files were auto-formatted:"
+            echo ""
+            cat ai-review/fixes/auto-fixed-files.txt | sed 's/^/- \`/' | sed 's/$/\`/'
+          else
+            echo "_No auto-fixes applied (all issues require manual review)_"
+          fi)
+          
+          ---
+          
+          ## 🔐 Security Findings
+          
+          $(cat ai-review/security/critical-findings.md 2>/dev/null || echo "_No critical security issues found_")
+          
+          ---
+          
+          ## 💰 Cost Optimization Opportunities
+          
+          $(cat ai-review/cost/expensive-resources.md 2>/dev/null || echo "_No high-cost resources identified_")
+          
+          $(cat ai-review/cost/optimization-suggestions.md 2>/dev/null)
+          
+          ---
+          
+          ## ✅ Compliance Gaps
+          
+          $(cat ai-review/compliance/framework-findings.md 2>/dev/null || echo "_No compliance framework findings_")
+          
+          ---
+          
+          ## 🎯 Quality Improvements
+          
+          $(cat ai-review/quality/fixable-issues.md 2>/dev/null || echo "_No fixable quality issues_")
+          
+          ---
+          
+          ## 🔧 Manual Fixes Checklist
+          
+          $(cat ai-review/fixes/manual-suggestions.md)
+          
+          ---
+          
+          ## 📋 Review Instructions
+          
+          1. Review each finding above
+          2. Apply relevant fixes to your Terraform code
+          3. Run \`terraform plan\` to validate changes
+          4. Merge this PR when ready
+          
+          > ⚠️ **This PR was generated automatically**. Always review changes before merging.
+          
+          ---
+          
+          *Generated by AI Terraform Optimization Workflow*
+          EOF
+
+      # ==========================================================
+      # 5. PREPARE BRANCH NAME
+      # ==========================================================
+      - name: Generate unique branch name
+        id: branch-name
+        run: |
+          branch="ai-review/optimization-$(date +%Y%m%d-%H%M)"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      # ==========================================================
+      # 6. CREATE PR (NO AUTO-MERGE)
+      # ==========================================================
+      - name: Configure Git for PR
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Stage changes
+        run: |
+          git add -A
+          git commit -m "chore(ai-review): auto-formatting and optimization suggestions" || echo "No changes to commit"
+
+      - name: Check if there are changes or recommendations
+        id: changes
+        run: |
+          has_changes="false"
+          
+          # Check for git changes
+          if ! git diff --quiet HEAD; then
+            has_changes="true"
+          fi
+          
+          # Check for recommendations even if no code changes
+          if [ "${{ steps.report.outputs.has_recommendations }}" = "true" ]; then
+            has_changes="true"
+          fi
+          
+          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
+
+      - name: Create optimization PR
+        if: ${{ steps.changes.outputs.has_changes == 'true' && inputs.dry_run != 'true' }}
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GIT_TOKEN }}
+          commit-message: "chore(ai-review): terraform optimization suggestions"
+          branch: ${{ steps.branch-name.outputs.branch }}
+          delete-branch: true
+          base: main
+          title: "🤖 AI Optimization: Security + Cost + Compliance Suggestions"
+          body-path: ai-review/OPTIMIZATION_REPORT.md
+          labels: |
+            ai-optimization
+            terraform
+            security
+            cost-optimization
+            needs-review
+          draft: false
+          assignees: ${{ github.actor }}
+
+      - name: Summary output
+        id: summary
+        run: |
+          echo "has_recommendations=${{ steps.report.outputs.has_recommendations }}" >> "$GITHUB_OUTPUT"
+          
+          # Write to step summary
+          {
+            echo "## 🤖 AI Optimization Review Complete"
+            echo ""
+            if [ "${{ steps.changes.outputs.has_changes }}" = "true" ] && [ "${{ inputs.dry_run }}" != "true" ]; then
+              echo "✅ PR created: [View PR](https://github.com/${{ github.repository }}/pulls)"
+              echo ""
+              echo "Next steps:"
+              echo "1. Review the optimization suggestions"
+              echo "2. Apply fixes locally if needed"
+              echo "3. Merge when ready"
+            elif [ "${{ inputs.dry_run }}" = "true" ]; then
+              echo "🔍 Dry run mode — no PR created"
+              echo ""
+              echo "Review the findings in the workflow logs above."
+            else
+              echo "✅ No actionable optimizations found in this review cycle."
+            fi
+            echo ""
+            echo "Next scheduled review: $(date -d '+7 days' +%Y-%m-%d)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: No changes summary
+        if: ${{ steps.changes.outputs.has_changes != 'true' && inputs.dry_run != 'true' }}
+        run: |
+          echo "## ✅ AI Optimization Review Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "No actionable optimizations found in this review cycle." >> "$GITHUB_STEP_SUMMARY"
