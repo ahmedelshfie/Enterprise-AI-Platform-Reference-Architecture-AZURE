@@ -1,9 +1,16 @@
 variable "subscription_id" {
-  type = string
+  description = "Azure subscription ID"
+  type        = string
 }
 
 variable "tenant_id" {
   type = string
+}
+
+variable "environment" {
+  description = "Deployment environment"
+  type        = string
+  default     = "production"
 }
 
 variable "project_name" {
