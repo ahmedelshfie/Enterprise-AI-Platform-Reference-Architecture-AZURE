@@ -583,16 +583,10 @@ jobs:
 
       - name: Terraform Plan (for policy)
         shell: bash
-        env:
-          TF_VAR_database_password: ${{ secrets.DATABASE_PASSWORD }}
-          TF_VAR_db_password_secret_arn: ${{ secrets.DB_PASSWORD_SECRET_ARN }}
-          TF_VAR_jwt_secret_arn: ${{ secrets.JWT_SECRET_ARN }}
         run: |
           set -euo pipefail
           terraform plan -input=false -out=tfplan_policy.bin \
-            -var="database_password=${TF_VAR_database_password:-}" \
-            -var="db_password_secret_arn=${TF_VAR_db_password_secret_arn:-}" \
-            -var="jwt_secret_arn=${TF_VAR_jwt_secret_arn:-}"
+            -var="subscription_id=${ARM_SUBSCRIPTION_ID}"
           test -s tfplan_policy.bin
 
       - name: Terraform Show JSON
