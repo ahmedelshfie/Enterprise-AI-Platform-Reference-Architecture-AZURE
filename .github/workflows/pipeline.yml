@@ -245,6 +245,13 @@ jobs:
           sarif_file: trivy-fs.sarif
         continue-on-error: true
 
+      - name: Upload Trivy artifact
+        if: ${{ always() && hashFiles('trivy-fs.sarif') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: trivy-fs.sarif  
+
       - name: Dep scan summary
         if: always()
         shell: bash
@@ -804,6 +811,13 @@ jobs:
           sarif_file: tfsec-results.sarif
         continue-on-error: true
 
+      - name: Upload TFsec artifact
+        if: ${{ always() && hashFiles('tfsec-results.sarif') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfsec-report
+          path: tfsec-results.sarif  
+
       - name: Run Checkov (Terraform)
         uses: bridgecrewio/checkov-action@v12
         with:
@@ -819,6 +833,13 @@ jobs:
         with:
           sarif_file: checkov-results.sarif
         continue-on-error: true
+        
+      - name: Upload Checkov artifact
+        if: ${{ always() && hashFiles('checkov-results.sarif') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-report
+          path: checkov-results.sarif  
 
   cis-benchmark:
     name: CIS benchmark (Terrascan)
