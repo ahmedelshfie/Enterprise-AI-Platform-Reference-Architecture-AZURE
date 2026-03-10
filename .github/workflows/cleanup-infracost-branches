@@ -1,0 +1,47 @@
+name: Cleanup Infracost Branches
+
+on:
+  schedule:
+    - cron: "0 2 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    name: Remove old Infracost branches
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install GitHub CLI
+        run: |
+          sudo apt update
+          sudo apt install gh -y
+
+      - name: Delete merged Infracost branches
+        env:
+          GH_TOKEN: ${{ secrets.GIT_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin
+
+          for branch in $(git branch -r | grep "origin/infracost/" | sed 's/origin\///'); do
+            echo "Checking branch: $branch"
+
+            pr_state=$(gh pr list --head "$branch" --json state --jq '.[0].state' || echo "")
+
+            if [[ "$pr_state" == "MERGED" || "$pr_state" == "CLOSED" ]]; then
+              echo "Deleting branch $branch"
+              git push origin --delete "$branch"
+            else
+              echo "Skipping $branch (PR still open)"
+            fi
+          done
