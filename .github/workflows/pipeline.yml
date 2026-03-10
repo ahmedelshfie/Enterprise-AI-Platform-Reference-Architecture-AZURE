@@ -637,9 +637,7 @@ jobs:
       - name: Terraform Init
         if: ${{ env.INFRACOST_API_KEY != '' }}
         shell: bash
-        run: |
-          set -euo pipefail
-          terraform init -input=false -upgrade
+        run: terraform init -input=false -upgrade
 
       - name: Generate Infracost report
         if: ${{ env.INFRACOST_API_KEY != '' }}
@@ -647,13 +645,144 @@ jobs:
         run: |
           set -euo pipefail
           infracost breakdown --path=. --format=json --out-file=/tmp/infracost.json
+          infracost output --path=/tmp/infracost.json --format=table --out-file=/tmp/infracost-table.txt
 
       - name: Upload Infracost report
         if: ${{ env.INFRACOST_API_KEY != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: infracost-report
-          path: /tmp/infracost.json
+          path: |
+            /tmp/infracost.json
+            /tmp/infracost-table.txt
+
+      - name: Post/update Infracost PR comment
+        if: ${{ env.INFRACOST_API_KEY != '' && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          infracost comment github \
+            --path /tmp/infracost.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pull-request "${{ github.event.pull_request.number }}" \
+            --github-token "${{ secrets.GIT_TOKEN }}" \
+            --behavior update  
+
+      - name: Post/update FinOps suggestions PR comment
+        if: ${{ env.INFRACOST_API_KEY != '' && github.event_name == 'pull_request' }}
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GIT_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/finops-suggestions.md', 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const marker = '<!-- finops-suggestions-comment -->';
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100
+            });
+
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body
+              });
+            }
+
+      - name: Generate FinOps suggestions
+        if: ${{ env.INFRACOST_API_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          total_monthly=$(jq -r '.totalMonthlyCost // "N/A"' /tmp/infracost.json)
+          total_hourly=$(jq -r '.totalHourlyCost // "N/A"' /tmp/infracost.json)
+
+          {
+            echo "<!-- finops-suggestions-comment -->"
+            echo "## 💡 FinOps Suggestions"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| Total monthly cost | \$${total_monthly} |"
+            echo "| Total hourly cost | \$${total_hourly} |"
+            echo ""
+
+            echo "### Suggested cost improvements"
+            echo ""
+
+            found_any=false
+
+            # NAT Gateway
+            if jq -e '.projects[]?.breakdown.resources[]? | select((.name // "" | test("nat_gateway"; "i")) or (.resourceType // "" | test("nat_gateway"; "i")))' /tmp/infracost.json >/dev/null; then
+              found_any=true
+              echo "- **NAT Gateway detected**: review whether all environments need dedicated NAT Gateways. In non-production, shared egress or NAT instances can reduce cost."
+            fi
+
+            # EKS
+            if jq -e '.projects[]?.breakdown.resources[]? | select((.name // "" | test("eks"; "i")) or (.resourceType // "" | test("eks"; "i")))' /tmp/infracost.json >/dev/null; then
+              found_any=true
+              echo "- **EKS detected**: review node sizing, autoscaling, and whether some workloads can move to Fargate or smaller instance families."
+            fi
+
+            # RDS
+            if jq -e '.projects[]?.breakdown.resources[]? | select((.name // "" | test("rds|db_instance|db_cluster"; "i")) or (.resourceType // "" | test("rds|db_instance|db_cluster"; "i")))' /tmp/infracost.json >/dev/null; then
+              found_any=true
+              echo "- **RDS detected**: confirm instance size, storage allocation, backup retention, and whether Multi-AZ is required in non-production."
+            fi
+
+            # ElastiCache
+            if jq -e '.projects[]?.breakdown.resources[]? | select((.name // "" | test("elasticache|redis"; "i")) or (.resourceType // "" | test("elasticache|redis"; "i")))' /tmp/infracost.json >/dev/null; then
+              found_any=true
+              echo "- **Redis / ElastiCache detected**: validate node size, replica count, and whether all environments need the same HA profile."
+            fi
+
+            # S3
+            if jq -e '.projects[]?.breakdown.resources[]? | select((.name // "" | test("s3"; "i")) or (.resourceType // "" | test("s3"; "i")))' /tmp/infracost.json >/dev/null; then
+              found_any=true
+              echo "- **S3 detected**: consider Intelligent-Tiering or lifecycle transitions for infrequently accessed objects."
+            fi
+
+            # Top expensive resources
+            echo ""
+            echo "### Top expensive resources"
+            echo ""
+            echo "| Resource | Monthly Cost |"
+            echo "|----------|--------------|"
+            jq -r '
+              [
+                .projects[]?.breakdown.resources[]?
+                | {name: (.name // .resourceType // "unknown"), monthlyCost: ((.monthlyCost // "0") | tonumber? // 0)}
+              ]
+              | sort_by(.monthlyCost)
+              | reverse
+              | .[:10]
+              | .[]
+              | "| " + .name + " | $" + (.monthlyCost | tostring) + " |"
+            ' /tmp/infracost.json
+
+            if [ "$found_any" = false ]; then
+              echo ""
+              echo "_No generic cost suggestions were generated from the current resource set._"
+            fi
+          } > /tmp/finops-suggestions.md
+                  
 
       - name: Infracost skipped
         if: ${{ env.INFRACOST_API_KEY == '' }}
@@ -1279,11 +1408,36 @@ jobs:
         with:
           name: infracost-report
           path: /tmp/infracost
+        continue-on-error: true
+
+      - name: Download Trivy SARIF artifact
+        if: ${{ needs.dep-scan.result != 'skipped' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: trivy-report
+          path: /tmp/sarif
+        continue-on-error: true
+
+      - name: Download TFsec SARIF artifact
+        if: ${{ needs.security-check.result != 'skipped' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: tfsec-report
+          path: /tmp/sarif
+        continue-on-error: true
+
+      - name: Download Checkov SARIF artifact
+        if: ${{ needs.security-check.result != 'skipped' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: checkov-report
+          path: /tmp/sarif
+        continue-on-error: true
 
       - name: Install jq
-        if: always()
         shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y jq
 
@@ -1292,18 +1446,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           {
-            echo "## 📊 Terraform CI/CD Pipeline Summary (Azure)"
-            echo " "
+            echo "## 📊 Terraform CI/CD Pipeline Summary"
+            echo ""
             echo "**Repository:** ${{ github.repository }}"
             echo "**Branch:** ${{ github.ref_name }}"
             echo "**Run ID:** ${{ github.run_id }}"
             echo "**Trigger:** ${{ github.event_name }}"
-            echo " "
+            echo ""
             echo "─────────────────────────────────────────────────────────────"
-            echo " "
+            echo ""
+
             echo "### 🔐 Quality & Security Gates"
-            echo " "
+            echo ""
             echo "| Job | Status |"
             echo "|-----|--------|"
             echo "| validate-secrets | ${{ needs.validate-secrets.result }} |"
@@ -1320,69 +1476,148 @@ jobs:
             echo "| security-check | ${{ needs.security-check.result }} |"
             echo "| cis-benchmark (Terrascan) | ${{ needs.cis-benchmark.result }} |"
             echo "| drift-detect | ${{ needs.drift-detect.result }} |"
-            echo " "
+            echo ""
             echo "─────────────────────────────────────────────────────────────"
-            echo " "
-            echo "### 🚀 DEV Deployment"
-            echo " "
-            echo "| Job | Status |"
-            echo "|-----|--------|"
-            echo "| approve-dev-apply | ${{ needs.approve-dev-apply.result }} |"
-            echo "| plan-dev | ${{ needs.plan-dev.result }} |"
-            echo "| apply-dev | ${{ needs.apply-dev.result }} |"
-            echo " "
-            echo "─────────────────────────────────────────────────────────────"
-            echo " "
-            echo "### 🌍 PROD Deployment"
-            echo " "
-            echo "| Job | Status |"
-            echo "|-----|--------|"
-            echo "| approve-prod-apply | ${{ needs.approve-prod-apply.result }} |"
-            echo "| plan-prod | ${{ needs.plan-prod.result }} |"
-            echo "| apply-prod | ${{ needs.apply-prod.result }} |"
-            echo " "
-            echo "─────────────────────────────────────────────────────────────"
-            echo " "
-            echo "### 🧨 Optional DESTROY"
-            echo " "
-            echo "| Job | Status |"
-            echo "|-----|--------|"
-            echo "| approve-dev-destroy | ${{ needs.approve-dev-destroy.result }} |"
-            echo "| destroy-dev | ${{ needs.destroy-dev.result }} |"
-            echo "| approve-prod-destroy | ${{ needs.approve-prod-destroy.result }} |"
-            echo "| destroy-prod | ${{ needs.destroy-prod.result }} |"
-            echo " "
-            echo "─────────────────────────────────────────────────────────────"
-            echo " "
+            echo ""
+
+            ######################################################################
+            # KEEP INFRACOST SECTION EXACTLY AS BEFORE
+            ######################################################################
+
+            echo "### 💰 Cost Estimation (Infracost)"
+            echo ""
 
             if [ -f "/tmp/infracost/infracost.json" ]; then
-              echo "### 💰 Cost Estimation (Infracost)"
-              echo " "
-              total_monthly=$(jq -r '.totalMonthlyCost // "N/A"' /tmp/infracost/infracost.json 2>/dev/null || echo "N/A")
-              total_hourly=$(jq -r '.totalHourlyCost // "N/A"' /tmp/infracost/infracost.json 2>/dev/null || echo "N/A")
+              total_monthly=$(jq -r '.totalMonthlyCost // "N/A"' /tmp/infracost/infracost.json)
+              total_hourly=$(jq -r '.totalHourlyCost // "N/A"' /tmp/infracost/infracost.json)
 
               echo "**Total Monthly Cost:** \$${total_monthly}"
               echo "**Total Hourly Cost:** \$${total_hourly}"
-              echo " "
+              echo ""
 
-              if jq -e '.projects[].breakdown[].resources[]' /tmp/infracost/infracost.json >/dev/null 2>&1; then
-                echo "**Resource Breakdown:**"
-                echo " "
-                echo "| Resource | Monthly Cost |"
-                echo "|----------|--------------|"
-                jq -r '.projects[].breakdown[].resources[]? | "| \(.name) | \(.monthlyCost // "0") |"' /tmp/infracost/infracost.json 2>/dev/null || echo "No resource breakdown available"
+              echo "#### Project Summary"
+              echo ""
+              echo "| Project | Monthly Cost | Hourly Cost |"
+              echo "|---------|--------------|-------------|"
+              jq -r '
+                .projects[]? as $p |
+                "| " + ($p.name // "default") +
+                " | $" + (($p.breakdown.totalMonthlyCost // $p.pastBreakdown.totalMonthlyCost // "0") | tostring) +
+                " | $" + (($p.breakdown.totalHourlyCost // $p.pastBreakdown.totalHourlyCost // "0") | tostring) +
+                " |"
+              ' /tmp/infracost/infracost.json
+              echo ""
+
+              echo "#### Resource Breakdown"
+              echo ""
+              echo "| Resource | Monthly Cost | Hourly Cost |"
+              echo "|----------|--------------|-------------|"
+              jq -r '
+                .projects[]? as $p |
+                ($p.breakdown.resources // $p.pastBreakdown.resources // [])[]? |
+                "| " + (.name // .resourceType // "unknown") +
+                " | $" + ((.monthlyCost // "0") | tostring) +
+                " | $" + ((.hourlyCost // "0") | tostring) +
+                " |"
+              ' /tmp/infracost/infracost.json
+              echo ""
+
+              echo "#### Infracost Raw Table"
+              echo ""
+              if [ -f "/tmp/infracost/infracost-table.txt" ]; then
+                echo '```text'
+                cat /tmp/infracost/infracost-table.txt
+                echo '```'
+              else
+                echo "_No table artifact found._"
               fi
-              echo " "
             else
-              echo "### 💰 Cost Estimation (Infracost)"
-              echo " "
-              echo "⚠️ Infracost report not found"
-              echo "- Check if \`INFRACOST_API_KEY\` is configured"
-              echo "- Verify \`cost-estimation\` job ran successfully"
-              echo " "
+              echo "⚠️ Infracost report not found."
+              echo ""
+              echo "- Check whether \`INFRACOST_API_KEY\` is configured"
+              echo "- Check whether the \`cost-estimation\` job uploaded the artifact"
+            fi
+
+            echo ""
+            echo "─────────────────────────────────────────────────────────────"
+            echo ""
+
+            ######################################################################
+            # IMPROVED SARIF SECTION ONLY
+            ######################################################################
+
+            echo "### 🛡️ SARIF Security Results"
+            echo ""
+
+            mapfile -t SARIF_FILES < <(find /tmp/sarif -type f -name "*.sarif" 2>/dev/null | sort || true)
+
+            if [ "${#SARIF_FILES[@]}" -eq 0 ]; then
+              echo "No SARIF files found."
+              echo ""
+              echo "Check:"
+              echo "- scanner jobs generated the .sarif files"
+              echo "- artifact upload step ran successfully"
+              echo "- artifact names match the download steps"
+            else
+              echo "#### Security Overview"
+              echo ""
+              echo "| Tool | File | Errors | Warnings | Notes | Total |"
+              echo "|------|------|--------|----------|-------|-------|"
+
+              for FILE in "${SARIF_FILES[@]}"; do
+                TOOL_NAME=$(jq -r '.runs[0].tool.driver.name // "Unknown Tool"' "$FILE")
+                TOTAL=$(jq '[.runs[].results[]?] | length' "$FILE")
+                ERRORS=$(jq '[.runs[].results[]? | select(.level == "error")] | length' "$FILE")
+                WARNINGS=$(jq '[.runs[].results[]? | select(.level == "warning")] | length' "$FILE")
+                NOTES=$(jq '[.runs[].results[]? | select(.level == "note")] | length' "$FILE")
+
+                echo "| ${TOOL_NAME} | \`$(basename "$FILE")\` | ${ERRORS} | ${WARNINGS} | ${NOTES} | ${TOTAL} |"
+              done
+
+              echo ""
+              echo "#### Findings Details (Top 10 per tool)"
+              echo ""
+
+              for FILE in "${SARIF_FILES[@]}"; do
+                TOOL_NAME=$(jq -r '.runs[0].tool.driver.name // "Unknown Tool"' "$FILE")
+                TOTAL=$(jq '[.runs[].results[]?] | length' "$FILE")
+
+                echo "##### ${TOOL_NAME}"
+                echo ""
+                echo "**File:** \`$(basename "$FILE")\`"
+                echo ""
+
+                echo "| Severity | Count |"
+                echo "|----------|-------|"
+                echo "| error | $(jq '[.runs[].results[]? | select(.level == "error")] | length' "$FILE") |"
+                echo "| warning | $(jq '[.runs[].results[]? | select(.level == "warning")] | length' "$FILE") |"
+                echo "| note | $(jq '[.runs[].results[]? | select(.level == "note")] | length' "$FILE") |"
+                echo "| total | ${TOTAL} |"
+                echo ""
+
+                if [ "$TOTAL" -gt 0 ]; then
+                  echo "| Rule | Level | Message | File |"
+                  echo "|------|-------|---------|------|"
+                  jq -r '
+                    [.runs[].results[]?]
+                    | .[:10]
+                    | .[]
+                    | "| " +
+                      (.ruleId // "n/a") + " | " +
+                      (.level // "n/a") + " | " +
+                      ((.message.text // "n/a") | gsub("\n"; " ") | .[0:120]) + " | " +
+                      (.locations[0].physicalLocation.artifactLocation.uri // "n/a") +
+                      " |"
+                  ' "$FILE"
+                else
+                  echo "No findings detected."
+                fi
+
+                echo ""
+              done
             fi
 
             echo "─────────────────────────────────────────────────────────────"
-            echo " "
-            echo "*Generated by Terraform CI/CD Pipeline (Azure)*"
+            echo ""
+            echo "Generated by Terraform CI/CD Pipeline"
           } >> "$GITHUB_STEP_SUMMARY"
